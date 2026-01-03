@@ -1,6 +1,9 @@
 import streamlit as st
 import time
 from dsa_chatbot import DSAChatbot
+from dotenv import load_dotenv
+
+load_dotenv()
 
 def generate_pdf_report(topic, summary, sources, source_urls=None, tools_used=None):
     buffer = BytesIO()
@@ -253,6 +256,18 @@ if 'dsa_difficulty' not in st.session_state:
     st.session_state.dsa_difficulty = "medium"
 if 'dsa_mode' not in st.session_state:
     st.session_state.dsa_mode = "conceptual"
+if 'should_run_research' not in st.session_state:
+    st.session_state.should_run_research = False
+if 'research_result' not in st.session_state:
+    st.session_state.research_result = None
+if 'selected_chat_index' not in st.session_state:
+    st.session_state.selected_chat_index = None
+if 'chats' not in st.session_state:
+    st.session_state.chats = []
+if 'current_topic' not in st.session_state:
+    st.session_state.current_topic = ""
+if 'dsa_user_input' not in st.session_state:
+    st.session_state.dsa_user_input = ""
 
 with st.sidebar:
     
@@ -348,35 +363,40 @@ if st.session_state.dsa_conversation:
         st.markdown("---")
 
     # Chat input
-    user_message = st.text_input(
-        "Your response or question",
-        placeholder="Share your thoughts or ask for guidance...",
-        key="dsa_chat_input"
-    )
+    with st.form(key="dsa_chat_form"):
+        user_message = st.text_input(
+            "Your response or question",
+            value=st.session_state.dsa_user_input,
+            placeholder="Share your thoughts or ask for guidance...",
+            key="dsa_chat_input"
+        )
+        
+        submitted = st.form_submit_button("💭 Send", type="primary")
+        
+        if submitted:
+            if user_message and st.session_state.dsa_session_id:
+                # Add user message
+                st.session_state.dsa_conversation.append({
+                    "role": "user",
+                    "content": user_message,
+                    "timestamp": time.time()
+                })
 
-    if st.button("💭 Send", key="dsa_send_button"):
-        if user_message and st.session_state.dsa_session_id:
-            # Add user message
-            st.session_state.dsa_conversation.append({
-                "role": "user",
-                "content": user_message,
-                "timestamp": time.time()
-            })
+                # Get bot response
+                bot_response = st.session_state.dsa_chatbot.process_message(
+                    st.session_state.dsa_session_id,
+                    user_message
+                )
 
-            # Get bot response
-            bot_response = st.session_state.dsa_chatbot.process_message(
-                st.session_state.dsa_session_id,
-                user_message
-            )
+                # Add bot response
+                st.session_state.dsa_conversation.append({
+                    "role": "bot",
+                    "content": bot_response,
+                    "timestamp": time.time()
+                })
 
-            # Add bot response
-            st.session_state.dsa_conversation.append({
-                "role": "bot",
-                "content": bot_response,
-                "timestamp": time.time()
-            })
-
-            st.rerun()
+                # Clear the input
+                st.session_state.dsa_user_input = ""
 
     # Clear conversation
     if st.button("🔄 New Problem", key="dsa_clear_button"):
@@ -749,46 +769,7 @@ Tools Used:
         if st.session_state.dsa_problem_statement:
             st.markdown(f'<div class="sub-header">Problem: {st.session_state.dsa_problem_statement[:100]}...</div>', unsafe_allow_html=True)
 
-        if st.session_state.dsa_conversation:
-            st.markdown("### 💬 Conversation History")
-
-            for msg in st.session_state.dsa_conversation:
-                if msg["role"] == "bot":
-                    st.markdown(f"🤖 **ThinkDSA:** {msg['content']}")
-                else:
-                    st.markdown(f"👤 **You:** {msg['content']}")
-                st.markdown("---")
-
-            # Continue conversation
-            user_message = st.text_input(
-                "Continue the conversation",
-                placeholder="Share your thoughts or ask for guidance...",
-                key="dsa_continue_input"
-            )
-
-            if st.button("💭 Send", key="dsa_continue_button"):
-                if user_message and st.session_state.dsa_session_id:
-                    # Add user message
-                    st.session_state.dsa_conversation.append({
-                        "role": "user",
-                        "content": user_message,
-                        "timestamp": time.time()
-                    })
-
-                    # Get bot response
-                    bot_response = st.session_state.dsa_chatbot.process_message(
-                        st.session_state.dsa_session_id,
-                        user_message
-                    )
-
-                    # Add bot response
-                    st.session_state.dsa_conversation.append({
-                        "role": "bot",
-                        "content": bot_response,
-                        "timestamp": time.time()
-                    })
-
-                    st.rerun()
+        # Conversation input is handled in the main chat area above
 
         # Session controls
         col1, col2 = st.columns(2)

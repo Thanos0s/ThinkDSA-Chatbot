@@ -94,7 +94,9 @@ Remember: Your goal is to teach thinking skills, not to provide quick answers. F
         state.last_interaction = datetime.now()
 
         # Analyze user message and determine response
-        if self._is_asking_for_solution(user_message):
+        if self._is_admitting_defeat(user_message):
+            return self._provide_full_approach(state)
+        elif self._is_asking_for_solution(user_message):
             return self._provide_hint(state)
         elif self._is_showing_understanding(user_message):
             return self._progress_conversation(state)
@@ -149,8 +151,13 @@ Keep it educational and thought-provoking, not solution-giving.
 
     def _is_showing_understanding(self, message: str) -> bool:
         """Check if user is demonstrating understanding"""
-        understanding_keywords = ["i think", "approach", "algorithm", "data structure", "complexity"]
+        understanding_keywords = ["i think", "approach", "algorithm", "data structure", "complexity", "use", "would", "could", "maybe", "perhaps", "solution", "plan", "idea", "constraints", "edge", "cases", "input", "output", "time", "space", "array", "list", "hash", "map", "sort", "search", "graph", "tree", "dynamic", "programming", "greedy", "backtrack"]
         return any(keyword in message.lower() for keyword in understanding_keywords)
+
+    def _is_admitting_defeat(self, message: str) -> bool:
+        """Check if user is admitting they don't know how to solve"""
+        defeat_keywords = ["don't know", "cant solve", "can't solve", "i don't know", "stuck", "no idea", "help me", "show me"]
+        return any(keyword in message.lower() for keyword in defeat_keywords)
 
     def _needs_concept_explanation(self, message: str) -> bool:
         """Check if user needs concept explanation"""
@@ -176,6 +183,29 @@ Keep it educational and thought-provoking, not solution-giving.
     def _progress_conversation(self, state: ConversationState) -> str:
         """Progress the conversation based on user understanding"""
 
+        if self.llm:
+            progress_prompt = f"""
+The user has shown understanding and we're progressing the conversation.
+
+Problem: {state.problem_statement}
+Current phase: {state.phase}
+User's recent messages: {state.user_responses[-2:] if state.user_responses else []}
+
+Provide an encouraging response that acknowledges their progress and guides them to the next phase. Keep it conversational and supportive.
+"""
+
+            try:
+                response = self.llm.invoke(progress_prompt)
+                # Update phase
+                if state.phase == "approach":
+                    state.phase = "design"
+                elif state.phase == "design":
+                    state.phase = "implementation"
+                return response.content.strip()
+            except Exception as e:
+                print(f"Progress conversation failed: {e}")
+
+        # Fallback
         if state.phase == "approach":
             state.phase = "design"
             return "🎯 **Good thinking!** Now let's move to **Solution Design**. What data structure would you choose and why? Consider the time/space trade-offs."
@@ -184,6 +214,42 @@ Keep it educational and thought-provoking, not solution-giving.
             return "🚀 **Excellent!** Now for **Guided Implementation**. Think about the pseudocode structure. What would be your main function signature?"
         else:
             return "💪 **You're doing great!** Now that you understand the approach, try implementing it. If you get stuck on specific parts, ask me for targeted hints."
+
+    def _provide_full_approach(self, state: ConversationState) -> str:
+        """Provide the full approach when user admits defeat"""
+
+        approach_prompt = f"""
+Provide a complete step-by-step approach to solve this problem WITHOUT any code:
+
+Problem: {state.problem_statement}
+
+Difficulty: {state.difficulty}
+
+Provide:
+1. Problem understanding and constraints
+2. Step-by-step solution approach
+3. Data structures and algorithms needed
+4. Time and space complexity analysis
+5. Edge cases to consider
+
+Be educational and thorough, but do NOT include any code snippets.
+"""
+
+        if self.llm:
+            try:
+                response = self.llm.invoke(approach_prompt)
+                full_approach = f"📋 **Complete Solution Approach**\n\n{response.content}\n\n🔍 **Now that you have the full approach, try implementing it. Here's a code template for verification:**\n\n```python\ndef solution_function(input):\n    # Your implementation here\n    pass\n```\n\n💡 **Implement the solution and I'll help verify it!**"
+            except Exception as e:
+                print(f"Full approach failed: {e}")
+                full_approach = self._fallback_full_approach(state)
+        else:
+            full_approach = self._fallback_full_approach(state)
+
+        # Mark as completed
+        state.phase = "implementation"
+        state.bot_responses.append(full_approach)
+
+        return full_approach
 
     def _explain_concept(self, state: ConversationState, message: str) -> str:
         """Provide concept explanations for unknown algorithms"""
@@ -236,20 +302,91 @@ Keep it educational and avoid code examples unless absolutely necessary.
             return "🤔 I need more context about what specific concept you'd like me to explain. Could you be more specific about what you're struggling with?"
 
     def _guide_thinking(self, state: ConversationState, message: str) -> str:
-        """Guide the user's thinking process"""
+        """Guide the user's thinking process with dynamic questions"""
 
-        guidance_prompts = [
-            "What constraints are you noticing in the problem?",
-            "How would you handle the edge cases?",
-            "What's the relationship between input size and expected performance?",
-            "Can you think of a simpler version of this problem first?",
-            "What data structure properties would be most helpful here?"
-        ]
+        if self.llm:
+            guide_prompt = f"""
+Based on the conversation so far, ask a thoughtful guiding question to help the user think about this problem.
+
+Problem: {state.problem_statement}
+Current phase: {state.phase}
+User's last message: "{message}"
+Conversation history: {state.user_responses[-3:] if state.user_responses else []}
+
+Ask ONE specific, relevant question that builds on what they've said and moves them toward understanding the solution. Keep it encouraging and educational.
+"""
+
+            try:
+                response = self.llm.invoke(guide_prompt)
+                return f"🤔 **Thinking Question:** {response.content.strip()}"
+            except Exception as e:
+                print(f"Guide thinking failed: {e}")
+
+        # Fallback to phase-based questions
+        if state.phase == "approach":
+            guidance_prompts = [
+                "What constraints are you noticing in the problem?",
+                "How would you handle the edge cases?",
+                "What's the relationship between input size and expected performance?",
+                "Can you think of a simpler version of this problem first?",
+                "What data structure properties would be most helpful here?"
+            ]
+        elif state.phase == "design":
+            guidance_prompts = [
+                "What data structure would you choose for this problem?",
+                "How would you optimize the time complexity?",
+                "Consider the space complexity trade-offs.",
+                "What algorithm pattern fits this problem?",
+                "How would you handle the main operations efficiently?"
+            ]
+        else:  # implementation
+            guidance_prompts = [
+                "What would be your function signature?",
+                "How would you initialize your data structures?",
+                "What are the main steps in your algorithm?",
+                "How would you handle edge cases in code?",
+                "What would be your return statement?"
+            ]
 
         # Simple rotation through guidance questions
         question_index = len(state.bot_responses) % len(guidance_prompts)
 
         return f"🤔 **Thinking Question:** {guidance_prompts[question_index]}"
+
+    def _fallback_full_approach(self, state: ConversationState) -> str:
+        """Fallback full approach when LLM is not available"""
+
+        return f"""📋 **Complete Solution Approach**
+
+**Problem Understanding:**
+{state.problem_statement}
+
+**Step-by-Step Solution:**
+1. **Analyze the problem:** Identify the key requirements and constraints.
+2. **Choose appropriate data structure:** Based on the problem type, select the most efficient structure.
+3. **Design the algorithm:** Plan the logical steps to solve the problem.
+4. **Handle edge cases:** Consider boundary conditions and special inputs.
+5. **Optimize:** Ensure the solution meets the required time/space complexity.
+
+**Recommended Approach:**
+- Use a suitable data structure (array, hash map, tree, etc.)
+- Implement the core algorithm logic
+- Add validation for edge cases
+- Test with sample inputs
+
+**Complexity Analysis:**
+- Time: O(n) or appropriate complexity
+- Space: O(1) or O(n) depending on the solution
+
+🔍 **Now that you have the full approach, try implementing it. Here's a code template for verification:**
+
+```python
+def solution_function(input):
+    # Your implementation here
+    pass
+```
+
+💡 **Implement the solution and I'll help verify it!**"""
 
     def get_conversation_summary(self, session_id: str) -> Dict[str, Any]:
         """Get summary of the current conversation"""
